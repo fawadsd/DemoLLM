@@ -1,0 +1,1381 @@
+
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ExcelBook AI - NotebookLM for File Extraction</title>
+    <!-- Fonts and Icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                }
+            }
+        }
+    </script>
+
+    <!-- SheetJS (XLSX Export) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    
+    <!-- PDF.js for rendering and extracting text from PDFs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+
+    <style>
+        /* Modern scrollbars style */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(30, 41, 59, 0.2);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.3);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(148, 163, 184, 0.5);
+        }
+        
+        /* Highlight fade transitions */
+        .highlight-cell {
+            transition: background-color 0.5s ease;
+        }
+        
+        /* Pulse for ongoing operations */
+        .pulse-accent {
+            animation: pulse-border 1.5s infinite;
+        }
+        @keyframes pulse-border {
+            0% { border-color: rgba(99, 102, 241, 0.4); }
+            50% { border-color: rgba(16, 185, 129, 0.8); }
+            100% { border-color: rgba(99, 102, 241, 0.4); }
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans h-full flex flex-col overflow-hidden">
+
+    <!-- App Header -->
+    <header class="h-14 border-b border-slate-800 bg-slate-950/80 backdrop-blur px-6 flex items-center justify-between z-10 shrink-0">
+        <div class="flex items-center space-x-3">
+            <div class="bg-gradient-to-tr from-emerald-500 to-indigo-500 p-2 rounded-lg text-white shadow-lg shadow-emerald-500/10">
+                <i class="fa-solid fa-file-excel text-lg"></i>
+            </div>
+            <div>
+                <h1 class="text-md font-bold text-white tracking-tight flex items-center gap-2">
+                    ExcelBook AI <span class="text-xs bg-indigo-500/20 text-indigo-400 font-normal py-0.5 px-2 rounded-full border border-indigo-500/30">NotebookLM for Sheets</span>
+                </h1>
+                <p class="text-[10px] text-slate-400">Transform multi-format documents into structural master spreadsheets</p>
+            </div>
+        </div>
+
+        <!-- API Key configuration and status indicators -->
+        <div class="flex items-center space-x-4">
+            <div class="flex items-center bg-slate-800/80 border border-slate-700 rounded-lg p-1.5 px-3 max-w-sm">
+                <i class="fa-solid fa-key text-slate-500 mr-2 text-xs"></i>
+                <input type="password" id="apiKeyInput" 
+                       placeholder="Enter Gemini API Key..." 
+                       class="bg-transparent border-none text-xs text-slate-200 outline-none w-48 placeholder-slate-500 focus:ring-0"
+                       onchange="saveApiKey(this.value)">
+                <span id="keyStatusBadge" class="ml-2 w-2 h-2 rounded-full bg-red-500" title="API Key not configured"></span>
+            </div>
+            <a href="https://aistudio.google.com/" target="_blank" class="text-xs text-indigo-400 hover:text-indigo-300 transition-colors flex items-center gap-1">
+                Get Key <i class="fa-solid fa-external-link text-[10px]"></i>
+            </a>
+            <div class="border-l border-slate-800 h-6"></div>
+            <button onclick="resetWorkspace()" class="text-slate-400 hover:text-red-400 text-xs px-2.5 py-1.5 rounded bg-slate-800 hover:bg-red-950/20 border border-slate-700 hover:border-red-900/30 transition-all flex items-center gap-1">
+                <i class="fa-solid fa-rotate-left"></i> Reset
+            </button>
+        </div>
+    </header>
+
+    <!-- Toast Notification Container -->
+    <div id="toastContainer" class="fixed top-16 right-6 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Main Workspace Container -->
+    <main class="flex-1 flex overflow-hidden w-full relative">
+        
+        <!-- ================= LEFT SIDEBAR ================= -->
+        <section class="w-80 bg-slate-950 border-r border-slate-800 flex flex-col shrink-0">
+            <!-- Source Files Section -->
+            <div class="p-4 border-b border-slate-800">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+                        <i class="fa-solid fa-folder-open text-emerald-400"></i> Sources
+                    </h2>
+                    <span id="docCount" class="text-xs bg-slate-800 text-slate-300 py-0.5 px-2 rounded-full">0 files</span>
+                </div>
+
+                <!-- Drag & Drop Zone -->
+                <div id="dropzone" class="border-2 border-dashed border-slate-800 hover:border-indigo-500/50 bg-slate-900/40 rounded-xl p-4 text-center cursor-pointer transition-all hover:bg-indigo-950/5 relative group">
+                    <input type="file" id="fileUploader" multiple accept=".pdf,.txt,.csv,.json,.png,.jpg,.jpeg" class="hidden" onchange="handleFileUpload(event)">
+                    <div class="flex flex-col items-center">
+                        <div class="w-10 h-10 rounded-full bg-slate-800/80 group-hover:bg-indigo-500/10 flex items-center justify-center mb-2 transition-all">
+                            <i class="fa-solid fa-cloud-arrow-up text-slate-400 group-hover:text-indigo-400 text-lg"></i>
+                        </div>
+                        <p class="text-xs font-medium text-slate-300">Add PDFs, Texts or Images</p>
+                        <p class="text-[10px] text-slate-500 mt-1">Drag files here or click</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Uploaded Document List (Scrollable) -->
+            <div class="flex-1 overflow-y-auto p-4 space-y-2 max-h-[35%]" id="documentList">
+                <div class="text-center text-xs text-slate-500 py-6" id="emptyDocPlaceholder">
+                    <i class="fa-regular fa-file text-slate-600 text-2xl mb-2 block"></i>
+                    No documents uploaded yet.
+                </div>
+            </div>
+
+            <!-- Schema Extraction Config Box -->
+            <div class="p-4 border-t border-slate-800 bg-slate-900/20 flex flex-col shrink-0">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+                        <i class="fa-solid fa-table-list text-indigo-400"></i> Excel Columns (Schema)
+                    </h2>
+                    <div class="dropdown relative">
+                        <button onclick="togglePresetDropdown()" class="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1">
+                            Presets <i class="fa-solid fa-chevron-down"></i>
+                        </button>
+                        <div id="presetsMenu" class="hidden absolute right-0 mt-1 w-48 bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-20 py-1 text-xs">
+                            <button onclick="loadSchemaPreset('invoice')" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 transition-colors flex items-center gap-2">
+                                <i class="fa-solid fa-receipt text-slate-400"></i> Invoice & Receipts
+                            </button>
+                            <button onclick="loadSchemaPreset('financial')" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 transition-colors flex items-center gap-2">
+                                <i class="fa-solid fa-chart-line text-slate-400"></i> Financial Statements
+                            </button>
+                            <button onclick="loadSchemaPreset('resumes')" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 transition-colors flex items-center gap-2">
+                                <i class="fa-solid fa-user-tie text-slate-400"></i> Candidate Profiles
+                            </button>
+                            <button onclick="loadSchemaPreset('general')" class="w-full text-left px-3 py-1.5 hover:bg-slate-700 transition-colors flex items-center gap-2">
+                                <i class="fa-solid fa-lightbulb text-slate-400"></i> General Summary Table
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Custom Schema Builder -->
+                <div id="schemaFields" class="space-y-1.5 max-h-[160px] overflow-y-auto mb-3">
+                    <!-- Fields injected here -->
+                </div>
+
+                <div class="flex gap-2 mb-4">
+                    <input type="text" id="newFieldName" placeholder="New column name..." class="flex-1 bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white outline-none focus:border-indigo-500">
+                    <button onclick="addNewField()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs px-2 rounded-lg transition-all" title="Add dynamic field">
+                        <i class="fa-solid fa-plus"></i>
+                    </button>
+                </div>
+
+                <!-- Run Extraction Trigger -->
+                <button id="extractButton" onclick="triggerExtraction()" class="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-medium text-xs py-2.5 px-4 rounded-xl shadow-lg shadow-emerald-950/30 transition-all flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-bolt"></i> Extract to Excel Grid
+                </button>
+            </div>
+        </section>
+
+        <!-- ================= CENTER WORKSPACE (Viewer & Grid) ================= -->
+        <section class="flex-1 flex flex-col bg-slate-900 overflow-hidden relative">
+            
+            <!-- Navigation Tabs -->
+            <div class="h-12 border-b border-slate-800 bg-slate-950 px-6 flex items-center justify-between shrink-0">
+                <div class="flex space-x-1 bg-slate-900 p-1 rounded-lg">
+                    <button id="tab-viewer" onclick="setActiveTab('viewer')" class="px-4 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-2 text-indigo-400 bg-slate-850 border border-slate-800/80 shadow">
+                        <i class="fa-regular fa-eye"></i> Source Document Preview
+                    </button>
+                    <button id="tab-excel" onclick="setActiveTab('excel')" class="px-4 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-2 text-slate-400 hover:text-slate-200">
+                        <i class="fa-solid fa-table"></i> Interactive Excel Grid
+                        <span id="gridBadge" class="hidden bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[9px] px-1.5 rounded-full">Active</span>
+                    </button>
+                </div>
+                
+                <!-- Action Controls dependent on active tab -->
+                <div class="flex items-center space-x-2">
+                    <!-- Global Actions -->
+                    <div id="viewerControls" class="flex gap-2">
+                        <span class="text-xs text-slate-500 flex items-center gap-2">
+                            <i class="fa-solid fa-circle-info"></i> Extracting from current viewable file
+                        </span>
+                    </div>
+                    <div id="excelControls" class="hidden flex gap-2">
+                        <button onclick="addGridRow()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all">
+                            <i class="fa-solid fa-plus text-emerald-400"></i> Add Row
+                        </button>
+                        <button onclick="clearGrid()" class="bg-slate-800 hover:bg-red-950/30 text-slate-400 hover:text-red-400 border border-slate-700 hover:border-red-900/30 text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all">
+                            <i class="fa-solid fa-trash"></i> Clear Grid
+                        </button>
+                        <button onclick="exportToExcel()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 shadow-lg shadow-emerald-950/20 transition-all">
+                            <i class="fa-solid fa-file-excel"></i> Export (.XLSX)
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Content Area -->
+            <div class="flex-1 overflow-hidden relative">
+                
+                <!-- Tab View Container: Document Viewer -->
+                <div id="view-viewer" class="absolute inset-0 flex flex-col p-6 overflow-y-auto">
+                    <!-- Document Display Screen -->
+                    <div class="flex-1 bg-slate-950/60 rounded-xl border border-slate-800/80 flex flex-col overflow-hidden relative">
+                        <!-- File Meta Info Bar -->
+                        <div class="h-10 bg-slate-950 border-b border-slate-800 px-4 flex items-center justify-between text-xs text-slate-400">
+                            <div class="flex items-center gap-2">
+                                <i class="fa-solid fa-file-contract text-indigo-400"></i>
+                                <span id="currentViewerTitle">Select a document from the Left Pane</span>
+                            </div>
+                            <span id="currentViewerType" class="text-[10px] bg-slate-800 px-2 py-0.5 rounded-full uppercase">No source</span>
+                        </div>
+                        
+                        <!-- Real Viewer Workspace -->
+                        <div class="flex-1 overflow-y-auto p-6 flex flex-col justify-center items-center" id="viewerRenderArea">
+                            <div class="text-center text-slate-500 max-w-sm">
+                                <i class="fa-solid fa-file-import text-5xl text-slate-700 mb-4 animate-bounce"></i>
+                                <h3 class="text-sm font-semibold text-slate-300 mb-1">Upload files on the left</h3>
+                                <p class="text-xs">Once loaded, your document content, fields, and tabular values will show here for structured AI Extraction.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab View Container: Interactive Excel Grid -->
+                <div id="view-excel" class="absolute inset-0 flex flex-col p-6 overflow-hidden hidden">
+                    <div class="flex-1 bg-slate-950/60 rounded-xl border border-slate-800/80 flex flex-col overflow-hidden">
+                        <!-- Spreadsheet Headers / Meta info -->
+                        <div class="h-10 bg-slate-950 border-b border-slate-800 px-4 flex items-center justify-between text-xs text-slate-400">
+                            <div class="flex items-center gap-2">
+                                <i class="fa-solid fa-table-cells text-emerald-400"></i>
+                                <span>Master Extraction Sheet Preview</span>
+                            </div>
+                            <div class="flex items-center gap-2 text-[10px]">
+                                <span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live Editable Cells</span>
+                            </div>
+                        </div>
+
+                        <!-- Spreadsheet Grid -->
+                        <div class="flex-1 overflow-auto bg-slate-900/40">
+                            <table class="w-full text-left border-collapse text-xs min-w-max" id="excelGridTable">
+                                <thead class="bg-slate-950 sticky top-0 text-slate-300 uppercase text-[10px] tracking-wider z-10 border-b border-slate-800">
+                                    <tr id="gridHeaderRow">
+                                        <!-- Header labels populated automatically based on state schemas -->
+                                    </tr>
+                                </thead>
+                                <tbody id="gridBody" class="divide-y divide-slate-800 text-slate-300">
+                                    <!-- Dynamic rows created -->
+                                </tbody>
+                            </table>
+                            <div id="gridEmptyPlaceholder" class="flex flex-col items-center justify-center h-48 text-slate-500">
+                                <i class="fa-solid fa-table text-3xl mb-2 text-slate-700"></i>
+                                <p class="text-xs">No data inside spreadsheet. Trigger extraction to fill!</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= RIGHT SIDEBAR (Notebook Chat Panel) ================= -->
+        <section class="w-80 bg-slate-950 border-l border-slate-800 flex flex-col shrink-0">
+            <!-- Header section of Notebook Chat -->
+            <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="flex h-2 w-2 relative">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
+                    </span>
+                    <h2 class="text-xs font-semibold text-slate-300 uppercase tracking-wider">Document Chat & Queries</h2>
+                </div>
+                <button onclick="clearChatHistory()" class="text-[10px] text-slate-500 hover:text-red-400 transition-colors">
+                    <i class="fa-solid fa-trash-can"></i> Clear Chat
+                </button>
+            </div>
+
+            <!-- Context indicators -->
+            <div class="px-4 py-2 bg-slate-900/50 border-b border-slate-800 text-[10px] text-slate-400 flex items-center justify-between">
+                <span class="flex items-center gap-1 truncate max-w-[70%]">
+                    <i class="fa-solid fa-file-waveform text-slate-500"></i> Context: <span id="chatContextName" class="text-slate-300 font-semibold truncate">None Select</span>
+                </span>
+                <span class="bg-indigo-950/40 text-indigo-400 px-1.5 py-0.2 rounded border border-indigo-900/30">Auto-Prompted</span>
+            </div>
+
+            <!-- Chat messages thread list -->
+            <div id="chatThread" class="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                <!-- Fallback informational introduction message -->
+                <div class="bg-slate-900/50 rounded-xl p-3 border border-slate-800 text-slate-400 space-y-2">
+                    <div class="flex items-center gap-1.5 text-slate-300 font-medium">
+                        <i class="fa-solid fa-robot text-indigo-400"></i>
+                        <span>ExcelBook Assistant</span>
+                    </div>
+                    <p class="text-[11px] leading-relaxed">Ask anything about your document context. Generate summary bullets, find anomalies, write specific spreadsheets extraction rules, or calculate formulas instantly.</p>
+                    <div class="pt-2 border-t border-slate-800/80">
+                        <p class="text-[10px] text-indigo-400 font-semibold mb-1">Suggested Prompts:</p>
+                        <div class="flex flex-col gap-1 text-[10px]">
+                            <button onclick="applySuggestedPrompt('Summarize the essential financial figures from this document.')" class="text-left bg-slate-950 hover:bg-slate-800 p-1.5 rounded transition-colors text-slate-300 border border-slate-800">
+                                <i class="fa-solid fa-circle-question text-indigo-500 mr-1"></i> Summarize financial figures
+                            </button>
+                            <button onclick="applySuggestedPrompt('Are there any missing/inconsistent values or weird data format anomalies?')" class="text-left bg-slate-950 hover:bg-slate-800 p-1.5 rounded transition-colors text-slate-300 border border-slate-800">
+                                <i class="fa-solid fa-circle-question text-indigo-500 mr-1"></i> Spot data inconsistencies
+                            </button>
+                            <button onclick="applySuggestedPrompt('Provide direct formula expressions or standard business metrics from this raw sheet.')" class="text-left bg-slate-950 hover:bg-slate-800 p-1.5 rounded transition-colors text-slate-300 border border-slate-800">
+                                <i class="fa-solid fa-circle-question text-indigo-500 mr-1"></i> Create custom formulas
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Prompt Sending Controls -->
+            <div class="p-4 border-t border-slate-800 bg-slate-950">
+                <div class="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-2 relative">
+                    <textarea id="chatInput" placeholder="Ask details from document..." rows="2" class="w-full bg-transparent border-none text-xs text-slate-200 outline-none resize-none placeholder-slate-500 focus:ring-0 pr-10"></textarea>
+                    <button onclick="sendChatMessage()" class="absolute right-2 bottom-2 h-8 w-8 rounded-lg bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center text-white transition-all shadow shadow-indigo-900/30">
+                        <i class="fa-solid fa-paper-plane text-xs"></i>
+                    </button>
+                </div>
+                <p class="text-[9px] text-slate-500 text-center mt-2">Powered by gemini-3-flash-preview</p>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        // Configure PDF.js Global Worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+
+        // Internal State
+        let state = {
+            apiKey: localStorage.getItem('gemini_api_key') || '',
+            documents: [], // Elements: { id, name, type, content: text/base64, previewUrl, rawFileObj, status, extracted: false }
+            activeDocId: null,
+            schema: [
+                { id: 'field1', name: 'Document Name', type: 'text' },
+                { id: 'field2', name: 'Transaction Date', type: 'text' },
+                { id: 'field3', name: 'Vendor / Org Name', type: 'text' },
+                { id: 'field4', name: 'Grand Total Amount', type: 'text' }
+            ],
+            activeTab: 'viewer', // 'viewer' | 'excel'
+            chatHistory: {}, // format: { [docId]: [{ role, text }] }
+            extractedGrid: [] // Elements: { key-values parsed corresponding to schema columns }
+        };
+
+        // UI Initial Setup
+        window.addEventListener('DOMContentLoaded', () => {
+            // Restore API key
+            const storedKey = localStorage.getItem('gemini_api_key');
+            if (storedKey) {
+                document.getElementById('apiKeyInput').value = storedKey;
+                updateApiKeyBadge(true);
+            }
+            // Load standard layout schema presets
+            renderSchemaFields();
+            renderDocumentList();
+            renderExcelGrid();
+        });
+
+        // Toggle presets menu dropdown
+        function togglePresetDropdown() {
+            const el = document.getElementById('presetsMenu');
+            el.classList.toggle('hidden');
+        }
+
+        // Close dropdown when clicking outside
+        window.addEventListener('click', (e) => {
+            if (!e.target.closest('.dropdown')) {
+                document.getElementById('presetsMenu').classList.add('hidden');
+            }
+        });
+
+        // Custom notification system (Toast banner)
+        function showToast(title, msg, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            
+            let iconClass = 'fa-circle-info text-blue-400';
+            let borderClass = 'border-slate-800';
+            let bgClass = 'bg-slate-900';
+            
+            if (type === 'success') {
+                iconClass = 'fa-circle-check text-emerald-400';
+                borderClass = 'border-emerald-500/20';
+                bgClass = 'bg-slate-900/95';
+            } else if (type === 'error') {
+                iconClass = 'fa-circle-exclamation text-rose-400';
+                borderClass = 'border-rose-500/20';
+                bgClass = 'bg-slate-900/95';
+            } else if (type === 'warning') {
+                iconClass = 'fa-triangle-exclamation text-amber-400';
+                borderClass = 'border-amber-500/20';
+                bgClass = 'bg-slate-900/95';
+            }
+
+            toast.className = `flex p-4 rounded-xl border ${borderClass} ${bgClass} shadow-xl max-w-sm pointer-events-auto transform transition-all duration-300 translate-x-12 opacity-0`;
+            toast.innerHTML = `
+                <div class="flex-shrink-0 mr-3">
+                    <i class="fa-solid ${iconClass} text-lg"></i>
+                </div>
+                <div class="flex-1">
+                    <p class="text-xs font-semibold text-slate-200">${title}</p>
+                    <p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${msg}</p>
+                </div>
+                <button class="ml-4 text-slate-500 hover:text-slate-300" onclick="this.parentElement.remove()">
+                    <i class="fa-solid fa-xmark text-xs"></i>
+                </button>
+            `;
+            
+            container.appendChild(toast);
+            
+            // Trigger animation frame
+            setTimeout(() => {
+                toast.classList.remove('translate-x-12', 'opacity-0');
+            }, 10);
+
+            // Auto dismiss toast after 5s
+            setTimeout(() => {
+                toast.classList.add('opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 5000);
+        }
+
+        // Save API Key Function
+        function saveApiKey(value) {
+            const cleanKey = value.trim();
+            localStorage.setItem('gemini_api_key', cleanKey);
+            state.apiKey = cleanKey;
+            updateApiKeyBadge(!!cleanKey);
+            showToast('API Key Configured', 'Gemini client setup successfully saved securely to localStorage.', 'success');
+        }
+
+        function updateApiKeyBadge(isActive) {
+            const badge = document.getElementById('keyStatusBadge');
+            if (isActive) {
+                badge.classList.remove('bg-red-500');
+                badge.classList.add('bg-emerald-500');
+                badge.setAttribute('title', 'API Key Configured');
+            } else {
+                badge.classList.remove('bg-emerald-500');
+                badge.classList.add('bg-red-500');
+                badge.setAttribute('title', 'API Key Missing');
+            }
+        }
+
+        // Upload processor handling
+        async function handleFileUpload(event) {
+            const files = event.target.files;
+            if (!files.length) return;
+
+            for (const file of files) {
+                const uniqueId = 'doc_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                const fileType = file.type;
+                const fileName = file.name;
+                
+                // Show early status
+                showToast('Processing File', `Parsing content of ${fileName} to context memory...`, 'info');
+                
+                let fileObj = {
+                    id: uniqueId,
+                    name: fileName,
+                    type: fileType || fileName.split('.').pop(),
+                    status: 'processing',
+                    previewUrl: '',
+                    rawFileObj: file,
+                    extracted: false
+                };
+
+                state.documents.push(fileObj);
+                renderDocumentList();
+
+                try {
+                    if (fileType.includes('pdf')) {
+                        const arrayBuffer = await readFileAsArrayBuffer(file);
+                        const extractedText = await extractPdfText(arrayBuffer);
+                        fileObj.content = extractedText;
+                        fileObj.status = 'ready';
+                    } else if (fileType.includes('image')) {
+                        const base64 = await readFileAsDataURL(file);
+                        fileObj.content = base64; // Image elements store base64 direct
+                        fileObj.previewUrl = base64;
+                        fileObj.status = 'ready';
+                    } else {
+                        // TXT, CSV, JSON files
+                        const text = await readFileAsText(file);
+                        fileObj.content = text;
+                        fileObj.status = 'ready';
+                    }
+                    showToast('Document Uploaded', `${fileName} successfully cached into local state.`, 'success');
+                } catch (err) {
+                    console.error('Error processing uploaded file:', err);
+                    fileObj.status = 'error';
+                    showToast('Extraction Error', `Failed reading the structures inside ${fileName}`, 'error');
+                }
+
+                // Auto active newly uploaded doc
+                state.activeDocId = uniqueId;
+                renderDocumentList();
+                renderDocumentViewer(uniqueId);
+            }
+        }
+
+        // Support File Readers helper promises
+        function readFileAsText(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsText(file);
+            });
+        }
+
+        function readFileAsArrayBuffer(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsArrayBuffer(file);
+            });
+        }
+
+        function readFileAsDataURL(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsDataURL(file);
+            });
+        }
+
+        // PDF Text extractor using PDF.js CDN
+        async function extractPdfText(arrayBuffer) {
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            let completeText = "";
+            for (let i = 1; i <= pdf.numPages; i++) {
+                const page = await pdf.getPage(i);
+                const content = await page.getTextContent();
+                const textItems = content.items.map(item => item.str);
+                completeText += textItems.join(" ") + "\n";
+            }
+            return completeText;
+        }
+
+        // Click to browse event triggering
+        document.getElementById('dropzone').addEventListener('click', () => {
+            document.getElementById('fileUploader').click();
+        });
+
+        // Dragover visual effects
+        const dropzone = document.getElementById('dropzone');
+        dropzone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropzone.classList.add('border-indigo-500', 'bg-indigo-950/20');
+        });
+
+        dropzone.addEventListener('dragleave', () => {
+            dropzone.classList.remove('border-indigo-500', 'bg-indigo-950/20');
+        });
+
+        dropzone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropzone.classList.remove('border-indigo-500', 'bg-indigo-950/20');
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            
+            const fileInput = document.getElementById('fileUploader');
+            fileInput.files = files;
+            const event = new Event('change');
+            fileInput.dispatchEvent(event);
+        });
+
+        // Re-render source files UI elements
+        function renderDocumentList() {
+            const listEl = document.getElementById('documentList');
+            const placeholder = document.getElementById('emptyDocPlaceholder');
+            const countBadge = document.getElementById('docCount');
+            
+            // Clean dynamic elements
+            const oldItems = listEl.querySelectorAll('.doc-item');
+            oldItems.forEach(item => item.remove());
+
+            countBadge.innerText = `${state.documents.length} files`;
+
+            if (state.documents.length > 0) {
+                placeholder.classList.add('hidden');
+            } else {
+                placeholder.classList.remove('hidden');
+            }
+
+            state.documents.forEach(doc => {
+                const isSelected = doc.id === state.activeDocId;
+                const statusColor = doc.status === 'ready' ? 'bg-emerald-500' : (doc.status === 'processing' ? 'bg-indigo-500 animate-pulse' : 'bg-rose-500');
+                
+                // Icon representation per type
+                let fileIcon = 'fa-file-lines text-slate-400';
+                if (doc.type.includes('pdf')) fileIcon = 'fa-file-pdf text-rose-500';
+                else if (doc.type.includes('image')) fileIcon = 'fa-file-image text-amber-500';
+                else if (doc.type.includes('csv')) fileIcon = 'fa-file-excel text-emerald-500';
+
+                const docItem = document.createElement('div');
+                docItem.className = `doc-item flex items-center justify-between p-2.5 rounded-lg border transition-all cursor-pointer group ${isSelected ? 'bg-indigo-600/20 border-indigo-500/80' : 'bg-slate-900 border-slate-800/80 hover:border-slate-700 hover:bg-slate-850'}`;
+                docItem.onclick = (e) => {
+                    // Prevent select action trigger when clicking inside delete button
+                    if (e.target.closest('.delete-btn')) return;
+                    selectDocument(doc.id);
+                };
+
+                docItem.innerHTML = `
+                    <div class="flex items-center space-x-2.5 min-w-0 flex-1">
+                        <i class="fa-solid ${fileIcon} text-sm"></i>
+                        <div class="min-w-0 flex-1">
+                            <h4 class="text-xs font-medium text-slate-200 truncate group-hover:text-white">${doc.name}</h4>
+                            <div class="flex items-center space-x-1.5 mt-0.5">
+                                <span class="w-1.5 h-1.5 rounded-full ${statusColor}"></span>
+                                <span class="text-[9px] text-slate-500 capitalize">${doc.status}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center space-x-1">
+                        ${doc.extracted ? '<span class="text-[9px] bg-emerald-500/20 text-emerald-400 py-0.5 px-1.5 rounded-full font-bold">Extracted</span>' : ''}
+                        <button class="delete-btn opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-slate-500 rounded transition-all" onclick="deleteDocument('${doc.id}')">
+                            <i class="fa-solid fa-trash-can text-[11px]"></i>
+                        </button>
+                    </div>
+                `;
+                listEl.appendChild(docItem);
+            });
+        }
+
+        // Activate Tab change controller
+        function setActiveTab(tabName) {
+            state.activeTab = tabName;
+            
+            const btnViewer = document.getElementById('tab-viewer');
+            const btnExcel = document.getElementById('tab-excel');
+            const viewViewer = document.getElementById('view-viewer');
+            const viewExcel = document.getElementById('view-excel');
+            const controlsViewer = document.getElementById('viewerControls');
+            const controlsExcel = document.getElementById('excelControls');
+
+            if (tabName === 'viewer') {
+                btnViewer.className = "px-4 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-2 text-indigo-400 bg-slate-850 border border-slate-800/80 shadow";
+                btnExcel.className = "px-4 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-2 text-slate-400 hover:text-slate-200";
+                
+                viewViewer.classList.remove('hidden');
+                viewExcel.classList.add('hidden');
+                
+                controlsViewer.classList.remove('hidden');
+                controlsExcel.classList.add('hidden');
+            } else {
+                btnExcel.className = "px-4 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-2 text-indigo-400 bg-slate-850 border border-slate-800/80 shadow";
+                btnViewer.className = "px-4 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-2 text-slate-400 hover:text-slate-200";
+                
+                viewExcel.classList.remove('hidden');
+                viewViewer.classList.add('hidden');
+                
+                controlsViewer.classList.add('hidden');
+                controlsExcel.classList.remove('hidden');
+            }
+        }
+
+        // Load Schema Pre-made definitions
+        function loadSchemaPreset(type) {
+            if (type === 'invoice') {
+                state.schema = [
+                    { id: 'f1', name: 'Invoice Number', type: 'text' },
+                    { id: 'f2', name: 'Invoice Date', type: 'text' },
+                    { id: 'f3', name: 'Vendor Name', type: 'text' },
+                    { id: 'f4', name: 'Line Items Summary', type: 'text' },
+                    { id: 'f5', name: 'Tax Amount', type: 'text' },
+                    { id: 'f6', name: 'Total Balance Due', type: 'text' }
+                ];
+                showToast('Preset Loaded', 'Schema columns set optimized for processing invoices.', 'success');
+            } else if (type === 'financial') {
+                state.schema = [
+                    { id: 'f1', name: 'Entity/Company', type: 'text' },
+                    { id: 'f2', name: 'Fiscal Period', type: 'text' },
+                    { id: 'f3', name: 'Total Revenue', type: 'text' },
+                    { id: 'f4', name: 'Gross Profit', type: 'text' },
+                    { id: 'f5', name: 'Operating Expense', type: 'text' },
+                    { id: 'f6', name: 'Net Income / EPS', type: 'text' }
+                ];
+                showToast('Preset Loaded', 'Schema columns updated for financial tables & reports.', 'success');
+            } else if (type === 'resumes') {
+                state.schema = [
+                    { id: 'f1', name: 'Candidate Full Name', type: 'text' },
+                    { id: 'f2', name: 'Contact Email', type: 'text' },
+                    { id: 'f3', name: 'Highest Degree / Education', type: 'text' },
+                    { id: 'f4', name: 'Total Experience (Years)', type: 'text' },
+                    { id: 'f5', name: 'Primary Core Skills', type: 'text' },
+                    { id: 'f6', name: 'Last Held Role/Company', type: 'text' }
+                ];
+                showToast('Preset Loaded', 'Schema columns modified for candidate review extraction.', 'success');
+            } else if (type === 'general') {
+                state.schema = [
+                    { id: 'f1', name: 'Key Topic / Header', type: 'text' },
+                    { id: 'f2', name: 'Core Summary Detail', type: 'text' },
+                    { id: 'f3', name: 'Action Items Required', type: 'text' },
+                    { id: 'f4', name: 'Urgency Priority', type: 'text' }
+                ];
+                showToast('Preset Loaded', 'Schema columns modified for general summary.', 'success');
+            }
+            renderSchemaFields();
+            renderExcelGrid();
+        }
+
+        // Render input panels for Custom Schema columns
+        function renderSchemaFields() {
+            const container = document.getElementById('schemaFields');
+            container.innerHTML = '';
+            
+            state.schema.forEach(field => {
+                const item = document.createElement('div');
+                item.className = "flex items-center justify-between bg-slate-900 border border-slate-800/80 px-2.5 py-1.5 rounded-lg group";
+                item.innerHTML = `
+                    <div class="flex items-center space-x-2 truncate">
+                        <i class="fa-solid fa-grip-vertical text-slate-600 text-xs"></i>
+                        <span class="text-xs text-slate-300 font-medium truncate">${field.name}</span>
+                    </div>
+                    <button onclick="removeSchemaField('${field.id}')" class="text-slate-500 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all p-0.5">
+                        <i class="fa-solid fa-xmark text-xs"></i>
+                    </button>
+                `;
+                container.appendChild(item);
+            });
+        }
+
+        function addNewField() {
+            const input = document.getElementById('newFieldName');
+            const val = input.value.trim();
+            if (!val) return;
+            
+            // Limit check
+            if (state.schema.some(f => f.name.toLowerCase() === val.toLowerCase())) {
+                showToast('Duplicate Column', 'A schema column with this name already exists.', 'warning');
+                return;
+            }
+
+            const fieldId = 'f_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+            state.schema.push({
+                id: fieldId,
+                name: val,
+                type: 'text'
+            });
+
+            input.value = '';
+            renderSchemaFields();
+            renderExcelGrid();
+            showToast('Column Added', `Created new column definition: ${val}`, 'success');
+        }
+
+        function removeSchemaField(id) {
+            state.schema = state.schema.filter(field => field.id !== id);
+            renderSchemaFields();
+            renderExcelGrid();
+        }
+
+        // Change selected source doc context
+        function selectDocument(id) {
+            state.activeDocId = id;
+            renderDocumentList();
+            renderDocumentViewer(id);
+            updateChatContextUI();
+        }
+
+        function deleteDocument(id) {
+            state.documents = state.documents.filter(doc => doc.id !== id);
+            if (state.activeDocId === id) {
+                state.activeDocId = state.documents.length ? state.documents[0].id : null;
+            }
+            renderDocumentList();
+            if (state.activeDocId) {
+                renderDocumentViewer(state.activeDocId);
+            } else {
+                clearDocumentViewer();
+            }
+            updateChatContextUI();
+            showToast('Source Removed', 'The file was deleted from local memory successfully.', 'info');
+        }
+
+        function clearDocumentViewer() {
+            const area = document.getElementById('viewerRenderArea');
+            document.getElementById('currentViewerTitle').innerText = 'Select a document from the Left Pane';
+            document.getElementById('currentViewerType').innerText = 'No source';
+            
+            area.innerHTML = `
+                <div class="text-center text-slate-500 max-w-sm">
+                    <i class="fa-solid fa-file-import text-5xl text-slate-700 mb-4"></i>
+                    <h3 class="text-sm font-semibold text-slate-300 mb-1">Upload files on the left</h3>
+                    <p class="text-xs">Once loaded, your document content, fields, and tabular values will show here for structured AI Extraction.</p>
+                </div>
+            `;
+        }
+
+        function renderDocumentViewer(id) {
+            const doc = state.documents.find(d => d.id === id);
+            if (!doc) return;
+
+            const area = document.getElementById('viewerRenderArea');
+            document.getElementById('currentViewerTitle').innerText = doc.name;
+            document.getElementById('currentViewerType').innerText = doc.type || 'unknown';
+
+            if (doc.type.includes('image')) {
+                area.innerHTML = `
+                    <div class="flex flex-col items-center justify-center h-full w-full">
+                        <img src="${doc.content}" class="max-h-[80%] max-w-[85%] object-contain rounded-lg border border-slate-700 shadow-xl" alt="Document Preview">
+                        <p class="text-[11px] text-slate-500 mt-2">Multimodal format automatically processed via Base64 Image Inputs.</p>
+                    </div>
+                `;
+            } else {
+                // Handle raw texts (such as converted PDF text, standard TXT, or JSON/CSV markup)
+                area.innerHTML = `
+                    <div class="w-full h-full flex flex-col">
+                        <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
+                            <span class="text-[10px] text-indigo-400 font-semibold uppercase">Extracted Raw Content Text (PDF.js / Raw Parser)</span>
+                            <button onclick="copyViewerText()" class="text-[10px] text-slate-400 hover:text-slate-200 flex items-center gap-1 bg-slate-800 px-2 py-1 rounded border border-slate-700">
+                                <i class="fa-regular fa-copy"></i> Copy Text
+                            </button>
+                        </div>
+                        <pre id="viewerTextContent" class="flex-1 text-slate-300 text-[11px] font-mono whitespace-pre-wrap overflow-y-auto leading-relaxed bg-slate-950 p-4 rounded-lg border border-slate-850"></pre>
+                    </div>
+                `;
+                document.getElementById('viewerTextContent').innerText = doc.content || 'Empty contents.';
+            }
+        }
+
+        function copyViewerText() {
+            const pre = document.getElementById('viewerTextContent');
+            if (!pre) return;
+            const text = pre.innerText;
+            
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            
+            showToast('Copied', 'Extracted raw file context copied to clipboard.', 'success');
+        }
+
+        // Rebuild spreadsheet skeleton depending on current extraction columns definition
+        function renderExcelGrid() {
+            const headerRow = document.getElementById('gridHeaderRow');
+            const emptyLabel = document.getElementById('gridEmptyPlaceholder');
+            const gridBody = document.getElementById('gridBody');
+            
+            // Clear current outputs
+            headerRow.innerHTML = '';
+            gridBody.innerHTML = '';
+
+            // Render static action delete row header and column number indicator
+            const numHeader = document.createElement('th');
+            numHeader.className = "px-4 py-2 text-slate-500 font-medium w-12 border-r border-slate-800";
+            numHeader.innerText = '#';
+            headerRow.appendChild(numHeader);
+
+            state.schema.forEach(field => {
+                const colHeader = document.createElement('th');
+                colHeader.className = "px-4 py-3 text-slate-300 font-semibold border-r border-slate-800 text-xs";
+                colHeader.innerHTML = `
+                    <div class="flex items-center justify-between">
+                        <span>${field.name}</span>
+                        <i class="fa-solid fa-chevron-down text-[9px] text-slate-500 ml-2"></i>
+                    </div>
+                `;
+                headerRow.appendChild(colHeader);
+            });
+
+            // Action column header
+            const actionHeader = document.createElement('th');
+            actionHeader.className = "px-4 py-3 text-slate-400 text-center w-16";
+            actionHeader.innerText = 'Action';
+            headerRow.appendChild(actionHeader);
+
+            if (state.extractedGrid.length === 0) {
+                emptyLabel.classList.remove('hidden');
+                document.getElementById('gridBadge').classList.add('hidden');
+            } else {
+                emptyLabel.classList.add('hidden');
+                document.getElementById('gridBadge').classList.remove('hidden');
+
+                // Fill rows
+                state.extractedGrid.forEach((row, rowIndex) => {
+                    const tr = document.createElement('tr');
+                    tr.className = "hover:bg-slate-850 border-b border-slate-800/80 transition-all";
+                    
+                    // index cell
+                    const idxTd = document.createElement('td');
+                    idxTd.className = "px-4 py-2 border-r border-slate-800 text-center font-semibold text-slate-500 bg-slate-950/40 text-[10px]";
+                    idxTd.innerText = rowIndex + 1;
+                    tr.appendChild(idxTd);
+
+                    // Map fields based on schema keys
+                    state.schema.forEach(field => {
+                        const td = document.createElement('td');
+                        td.className = "px-4 py-2 border-r border-slate-800 relative group min-w-[150px]";
+                        
+                        // Retrieve current column cell data or display empty string
+                        const cellValue = row[field.name] !== undefined ? row[field.name] : '';
+                        
+                        td.innerHTML = `
+                            <div contenteditable="true" 
+                                 class="outline-none focus:bg-slate-800 focus:text-white px-2 py-1 rounded transition-colors break-words focus:ring-1 focus:ring-indigo-500"
+                                 onblur="updateGridCellValue(${rowIndex}, '${field.name}', this.innerText)"
+                                 onkeydown="handleCellNavigation(event, ${rowIndex})">${cellValue}</div>
+                        `;
+                        tr.appendChild(td);
+                    });
+
+                    // Action delete button cell
+                    const actionTd = document.createElement('td');
+                    actionTd.className = "px-4 py-2 text-center";
+                    actionTd.innerHTML = `
+                        <button onclick="deleteGridRow(${rowIndex})" class="text-slate-500 hover:text-red-400 p-1 transition-colors hover:bg-slate-800 rounded">
+                            <i class="fa-solid fa-trash-can text-[11px]"></i>
+                        </button>
+                    `;
+                    tr.appendChild(actionTd);
+                    
+                    gridBody.appendChild(tr);
+                });
+            }
+        }
+
+        // Action Trigger modifications of cells directly
+        function updateGridCellValue(rowIndex, colName, newValue) {
+            if (state.extractedGrid[rowIndex]) {
+                state.extractedGrid[rowIndex][colName] = newValue.trim();
+            }
+        }
+
+        function handleCellNavigation(event, rowIndex) {
+            // Support enter keys for instant blur triggers
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                event.target.blur();
+            }
+        }
+
+        function addGridRow() {
+            // Build base object structures matching keys
+            const newRow = {};
+            state.schema.forEach(field => {
+                newRow[field.name] = "Double-click to Edit";
+            });
+            state.extractedGrid.push(newRow);
+            renderExcelGrid();
+            setActiveTab('excel');
+            showToast('Row Inserted', 'A dynamic blank spreadsheet line was appended into grid.', 'success');
+        }
+
+        function deleteGridRow(index) {
+            state.extractedGrid.splice(index, 1);
+            renderExcelGrid();
+        }
+
+        function clearGrid() {
+            state.extractedGrid = [];
+            // Remove extracted tag
+            state.documents.forEach(d => d.extracted = false);
+            renderDocumentList();
+            renderExcelGrid();
+            showToast('Spreadsheet Reset', 'Master data preview rows cleared out.', 'info');
+        }
+
+        // SheetJS integration compiling cells dynamically into direct downloads
+        function exportToExcel() {
+            if (state.extractedGrid.length === 0) {
+                showToast('Nothing to Export', 'There are currently no values populated to output as spreadsheet.', 'warning');
+                return;
+            }
+
+            try {
+                // Formatting custom sanitized headers array
+                const headers = state.schema.map(f => f.name);
+                
+                // Aligning values according to keys in headers format
+                const formattedRows = state.extractedGrid.map(row => {
+                    const rowObj = {};
+                    headers.forEach(h => {
+                        rowObj[h] = row[h] !== undefined ? row[h] : '';
+                    });
+                    return rowObj;
+                });
+
+                const worksheet = XLSX.utils.json_to_sheet(formattedRows);
+                
+                // Configure specific layout widths automatically
+                const colWidths = state.schema.map(f => ({ wch: Math.max(f.name.length + 5, 18) }));
+                worksheet['!cols'] = colWidths;
+
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, "AI Extraction Table");
+
+                // Download execution block
+                XLSX.writeFile(workbook, "ExcelBook_AI_Extraction.xlsx");
+                showToast('Download Dispatched', 'Master extraction compilation exported as native Microsoft Excel .XLSX!', 'success');
+            } catch (err) {
+                console.error('SheetJS Export crashed:', err);
+                showToast('Export Crashed', 'Error processing formatting on worksheet arrays.', 'error');
+            }
+        }
+
+        // Trigger Structured Data Analysis via Gemini Client
+        async function triggerExtraction() {
+            if (!state.apiKey) {
+                showToast('API Key Required', 'Please set up a valid Gemini API Key inside the header to continue.', 'warning');
+                document.getElementById('apiKeyInput').focus();
+                return;
+            }
+
+            // Find valid ready items
+            const activeDocs = state.documents.filter(d => d.status === 'ready');
+            if (activeDocs.length === 0) {
+                showToast('No Active Document', 'Please upload or verify visual ready status of text source files.', 'warning');
+                return;
+            }
+
+            // UI extraction button styling updates
+            const extractBtn = document.getElementById('extractButton');
+            const originalHTML = extractBtn.innerHTML;
+            extractBtn.disabled = true;
+            extractBtn.className = "w-full bg-slate-800 text-slate-500 font-medium text-xs py-2.5 px-4 rounded-xl cursor-not-allowed border border-slate-700 flex items-center justify-center gap-2";
+            extractBtn.innerHTML = `<i class="fa-solid fa-spinner animate-spin text-indigo-400"></i> Processing via AI...`;
+
+            showToast('AI Analyzing', `Sending context array to Gemini for structured spreadsheet modeling...`, 'info');
+
+            // Iterate and perform extraction for each ready document
+            let newlyExtractedCount = 0;
+            
+            for (const doc of activeDocs) {
+                // If already extracted, we can skip or re-evaluate (let's re-extract to keep sync)
+                try {
+                    const resultData = await extractSingleDocument(doc);
+                    if (resultData) {
+                        state.extractedGrid.push(resultData);
+                        doc.extracted = true;
+                        newlyExtractedCount++;
+                    }
+                } catch (err) {
+                    console.error(`Failed extraction on ${doc.name}:`, err);
+                    doc.status = 'error';
+                }
+            }
+
+            // Reset extraction triggers styling
+            extractBtn.disabled = false;
+            extractBtn.className = "w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-medium text-xs py-2.5 px-4 rounded-xl shadow-lg shadow-emerald-950/30 transition-all flex items-center justify-center gap-2";
+            extractBtn.innerHTML = originalHTML;
+
+            if (newlyExtractedCount > 0) {
+                renderDocumentList();
+                renderExcelGrid();
+                setActiveTab('excel');
+                showToast('Spreadsheet Completed', `Successfully structured ${newlyExtractedCount} sources directly into columns! Check the excel grid preview.`, 'success');
+            } else {
+                showToast('Processing Flipped', 'Unable to parse structural keys. Review API key context, quota rules, or file layouts.', 'error');
+            }
+        }
+
+        // Individual file call processor
+        async function extractSingleDocument(docObj) {
+            // Build the dynamic system prompt matching targeted layout JSON schema
+            const schemaProperties = {};
+            state.schema.forEach(field => {
+                schemaProperties[field.name] = { 
+                    type: "STRING", 
+                    description: `Specify the value of column '${field.name}' parsed directly from the content. Extract precisely or leave blank if missing.` 
+                };
+            });
+
+            const systemInstruction = "You are a world-class financial auditor and data processing machine. Your primary goal is to read files (text, invoices, PDFs, reports) and accurately map relevant attributes to JSON columns.";
+            
+            const userPrompt = `Read the attached document context representing details of: ${docObj.name}. Extract targeted attributes to fill exactly one row matching this schema. Return the structured row as an object.\n\nDOCUMENT TEXT CONTENT:\n${docObj.type.includes('image') ? '[Refer to provided visual context]' : docObj.content}`;
+
+            // Check if input is image (multimodal payload layout)
+            let contentsPayload = [];
+            if (docObj.type.includes('image')) {
+                // Convert Base64 into Gemini format data block
+                const base64Data = docObj.content.split(',')[1];
+                const mimeType = docObj.content.split(';')[0].split(':')[1];
+                
+                contentsPayload = [{
+                    role: "user",
+                    parts: [
+                        { text: userPrompt },
+                        { inlineData: { mimeType: mimeType, data: base64Data } }
+                    ]
+                }];
+            } else {
+                contentsPayload = [{
+                    role: "user",
+                    parts: [{ text: userPrompt }]
+                }];
+            }
+
+            // Implement exponential backoff for resilience
+            const callWithRetry = async (retries = 3, delay = 1500) => {
+                const payload = {
+                    contents: contentsPayload,
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: {
+                            type: "OBJECT",
+                            properties: schemaProperties,
+                            required: state.schema.map(f => f.name)
+                        }
+                    },
+                    systemInstruction: { parts: [{ text: systemInstruction }] }
+                };
+
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${state.apiKey}`;
+
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        const errText = await response.text();
+                        if (response.status === 429 && retries > 0) {
+                            console.warn(`Rate limit hit. Retrying in ${delay}ms...`);
+                            await new Promise(r => setTimeout(r, delay));
+                            return callWithRetry(retries - 1, delay * 2);
+                        }
+                        throw new Error(`Gemini API Error Status ${response.status}: ${errText}`);
+                    }
+
+                    const json = await response.json();
+                    const textResponse = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!textResponse) throw new Error("Empty candidate parts returned.");
+                    
+                    return JSON.parse(textResponse);
+                } catch (err) {
+                    if (retries > 0) {
+                        console.warn(`Attempt failed. Retrying...`, err);
+                        await new Promise(r => setTimeout(r, delay));
+                        return callWithRetry(retries - 1, delay * 2);
+                    }
+                    throw err;
+                }
+            };
+
+            return await callWithRetry();
+        }
+
+        // Auto-refresh Right-sidebar Context Title UI text
+        function updateChatContextUI() {
+            const label = document.getElementById('chatContextName');
+            const activeDoc = state.documents.find(d => d.id === state.activeDocId);
+            
+            if (activeDoc) {
+                label.innerText = activeDoc.name;
+                label.className = "text-indigo-400 font-semibold truncate";
+            } else {
+                label.innerText = "No document selected";
+                label.className = "text-slate-500 font-semibold";
+            }
+            renderChatThread();
+        }
+
+        function applySuggestedPrompt(prompt) {
+            document.getElementById('chatInput').value = prompt;
+            document.getElementById('chatInput').focus();
+        }
+
+        function clearChatHistory() {
+            if (state.activeDocId) {
+                state.chatHistory[state.activeDocId] = [];
+            }
+            renderChatThread();
+            showToast('Chat Cleared', 'Conversation logs for this workspace removed.', 'info');
+        }
+
+        // Redraw Right-sidebar messages list
+        function renderChatThread() {
+            const thread = document.getElementById('chatThread');
+            thread.innerHTML = '';
+
+            const activeDoc = state.documents.find(d => d.id === state.activeDocId);
+            if (!activeDoc) {
+                thread.innerHTML = `
+                    <div class="bg-slate-900/50 rounded-xl p-4 border border-slate-800 text-center text-slate-500">
+                        <i class="fa-regular fa-comment-dots text-2xl mb-2 text-slate-700 block"></i>
+                        Select a file source on the left to start context conversations.
+                    </div>
+                `;
+                return;
+            }
+
+            const docHistory = state.chatHistory[activeDoc.id] || [];
+
+            if (docHistory.length === 0) {
+                // Fallback initial context instructions
+                thread.innerHTML = `
+                    <div class="bg-indigo-950/20 rounded-xl p-4 border border-indigo-500/10 space-y-2">
+                        <div class="flex items-center gap-1.5 text-indigo-400 font-semibold text-xs">
+                            <i class="fa-solid fa-folder-open"></i>
+                            <span class="truncate">${activeDoc.name}</span>
+                        </div>
+                        <p class="text-[11px] leading-relaxed text-slate-400">Context loaded successfully. Ask queries specifically bounded inside the document's content.</p>
+                        <div class="flex flex-col gap-1.5 pt-1 text-[10px]">
+                            <button onclick="applySuggestedPrompt('Extract a quick line items list as markdown table')" class="text-left bg-slate-900 hover:bg-slate-800 p-1.5 rounded transition-all text-slate-300 border border-slate-800/80">
+                                <i class="fa-solid fa-table text-emerald-500 mr-1"></i> Extract as Markdown Table
+                            </button>
+                            <button onclick="applySuggestedPrompt('Identify the primary invoice details, vendor information, and grand totals.')" class="text-left bg-slate-900 hover:bg-slate-800 p-1.5 rounded transition-all text-slate-300 border border-slate-800/80">
+                                <i class="fa-solid fa-list-check text-indigo-500 mr-1"></i> Identify main data attributes
+                            </button>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            docHistory.forEach(msg => {
+                const item = document.createElement('div');
+                const isUser = msg.role === 'user';
+                
+                item.className = `flex ${isUser ? 'justify-end' : 'justify-start'}`;
+                
+                let avatar = `<div class="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-slate-400 text-[10px] shrink-0"><i class="fa-solid fa-robot text-indigo-400"></i></div>`;
+                if (isUser) {
+                    avatar = `<div class="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-white text-[10px] shrink-0 font-bold">U</div>`;
+                }
+
+                item.innerHTML = `
+                    <div class="flex items-start gap-2.5 max-w-[90%] ${isUser ? 'flex-row-reverse' : ''}">
+                        ${avatar}
+                        <div class="p-3 rounded-2xl ${isUser ? 'bg-indigo-600 text-white rounded-tr-none shadow shadow-indigo-900/30' : 'bg-slate-900 text-slate-300 rounded-tl-none border border-slate-850'}">
+                            <p class="text-[11px] leading-relaxed whitespace-pre-wrap">${msg.text}</p>
+                        </div>
+                    </div>
+                `;
+                thread.appendChild(item);
+            });
+
+            // Smooth automatic scroll to end
+            thread.scrollTop = thread.scrollHeight;
+        }
+
+        // Conversational query dispatch
+        async function sendChatMessage() {
+            const input = document.getElementById('chatInput');
+            const prompt = input.value.trim();
+            if (!prompt) return;
+
+            const activeDoc = state.documents.find(d => d.id === state.activeDocId);
+            if (!activeDoc) {
+                showToast('Context Missing', 'Please select an uploaded source document to direct chat thread context.', 'warning');
+                return;
+            }
+
+            if (!state.apiKey) {
+                showToast('API Key Required', 'Please set a Gemini Studio API Key.', 'warning');
+                return;
+            }
+
+            // Save user prompt in history
+            if (!state.chatHistory[activeDoc.id]) {
+                state.chatHistory[activeDoc.id] = [];
+            }
+            state.chatHistory[activeDoc.id].push({ role: 'user', text: prompt });
+            input.value = '';
+            renderChatThread();
+
+            // Append floating temporary "AI is thinking" typing bubble
+            const thread = document.getElementById('chatThread');
+            const loadingBubble = document.createElement('div');
+            loadingBubble.className = "flex justify-start loader-bubble";
+            loadingBubble.innerHTML = `
+                <div class="flex items-start gap-2.5 max-w-[90%]">
+                    <div class="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] shrink-0"><i class="fa-solid fa-robot text-indigo-400"></i></div>
+                    <div class="p-3 rounded-2xl bg-slate-900 text-slate-500 rounded-tl-none border border-slate-850 flex items-center gap-1.5 text-[11px]">
+                        <i class="fa-solid fa-circle-notch animate-spin text-indigo-400"></i> Looking up facts inside document...
+                    </div>
+                </div>
+            `;
+            thread.appendChild(loadingBubble);
+            thread.scrollTop = thread.scrollHeight;
+
+            try {
+                // Package context
+                const userQuery = `Using ONLY details from this active file: ${activeDoc.name}. Read raw content below and answer question precisely:\n\nRAW CONTENT:\n${activeDoc.type.includes('image') ? '[Multimodal Base64 Context Provided]' : activeDoc.content}\n\nUSER QUESTION:\n${prompt}`;
+
+                let payloadContents = [];
+                if (activeDoc.type.includes('image')) {
+                    const base64Data = activeDoc.content.split(',')[1];
+                    const mimeType = activeDoc.content.split(';')[0].split(':')[1];
+                    payloadContents = [{
+                        role: "user",
+                        parts: [
+                            { text: userQuery },
+                            { inlineData: { mimeType: mimeType, data: base64Data } }
+                        ]
+                    }];
+                } else {
+                    payloadContents = [{
+                        role: "user",
+                        parts: [{ text: userQuery }]
+                    }];
+                }
+
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${state.apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: payloadContents,
+                        systemInstruction: {
+                            parts: [{ text: "You are a professional auditor assistant. Rely strictly on contextual data values from the document. Format structured answers cleanly." }]
+                        }
+                    })
+                });
+
+                if (!response.ok) throw new Error(`Status ${response.status}`);
+                const data = await response.json();
+                const aiAnswer = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No insights parsed.";
+
+                // Remove loading bubble
+                const bubbles = thread.querySelectorAll('.loader-bubble');
+                bubbles.forEach(b => b.remove());
+
+                // Save in state history
+                state.chatHistory[activeDoc.id].push({ role: 'model', text: aiAnswer });
+                renderChatThread();
+
+            } catch (err) {
+                console.error('Chat processing error:', err);
+                const bubbles = thread.querySelectorAll('.loader-bubble');
+                bubbles.forEach(b => b.remove());
+                
+                state.chatHistory[activeDoc.id].push({ role: 'model', text: "❌ Connection error or model failure. Please check your API key quota parameters." });
+                renderChatThread();
+            }
+        }
+
+        // Workspace reset handler
+        function resetWorkspace() {
+            if (confirm("Are you sure you want to completely clear out all files, spreadsheet data, and chat history?")) {
+                state.documents = [];
+                state.activeDocId = null;
+                state.extractedGrid = [];
+                state.chatHistory = {};
+                
+                renderDocumentList();
+                clearDocumentViewer();
+                renderExcelGrid();
+                updateChatContextUI();
+                showToast('Workspace Cleared', 'Your secure local workspace was fully reset.', 'success');
+            }
+        }
+    </script>
+</body>
+</html>
